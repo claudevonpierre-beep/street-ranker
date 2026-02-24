@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Street Ranker 🏙️</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Inter', sans-serif; background: #0a0a0f; color: #e2e2e2; min-height: 100vh; }
+h1, h2, h3, h4 { font-family: 'Space Grotesk', sans-serif; }
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: #1a1a2e; }
+::-webkit-scrollbar-thumb { background: #4a4a6a; border-radius: 3px; }
+.glass { background: rgba(255,255,255,0.05); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.08); }
+.street-card { transition: all 0.3s cubic-bezier(0.4,0,0.2,1); cursor: grab; }
+.street-card:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(0,0,0,0.4); }
+.street-card:active { cursor: grabbing; }
+.street-card.dragging { opacity: 0.5; transform: scale(0.95); }
+.drop-zone { transition: all 0.3s ease; }
+.drop-zone.drag-over { background: rgba(139,92,246,0.15); border-color: rgba(139,92,246,0.5); }
+.vibe-tag { transition: all 0.2s ease; cursor: pointer; }
+.vibe-tag:hover { transform: scale(1.05); }
+.vibe-tag.active { ring: 2px; }
+.tab-btn { transition: all 0.3s ease; }
+.tab-btn.active { background: linear-gradient(135deg, #7c3aed, #6d28d9); color: white; }
+.fade-in { animation: fadeIn 0.5s ease forwards; }
+@keyframes fadeIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+.badge { animation: badgePop 0.5s cubic-bezier(0.68,-0.55,0.265,1.55); }
+@keyframes badgePop { 0% { transform:scale(0); } 100% { transform:scale(1); } }
+.battle-card { transition: all 0.3s ease; cursor: pointer; }
+.battle-card:hover { transform: scale(1.03); border-color: #7c3aed; }
+.battle-card.winner { animation: winPulse 0.6s ease; }
+@keyframes winPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(124,58,237,0.5); } 50% { box-shadow: 0 0 30px 10px rgba(124,58,237,0.3); } }
+#map { border-radius: 12px; z-index: 1; }
+.leaflet-popup-content-wrapper { background: #1a1a2e; color: #e2e2e2; border-radius: 12px; }
+.leaflet-popup-tip { background: #1a1a2e; }
+.rank-number { font-family: 'Space Grotesk', sans-serif; font-weight: 700; }
+.share-card { font-family: 'Space Grotesk', sans-serif; }
+</style>
+</head>
+<body>
+<!-- NAV -->
+<nav class="sticky top-0 z-50 glass border-b border-white/10">
+<div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+  <h1 class="text-xl font-bold bg-gradient-to-r from-violet-400 to-pink-400 bg-clip-text text-transparent">🏙️ Street Ranker</h1>
+  <div class="flex gap-2">
+    <button onclick="switchTab('explore')" id="tab-explore" class="tab-btn active px-4 py-1.5 rounded-full text-sm font-medium">Explore</button>
+    <button onclick="switchTab('rank')" id="tab-rank" class="tab-btn px-4 py-1.5 rounded-full text-sm font-medium text-gray-400 hover:text-white">My Top 10</button>
+    <button onclick="switchTab('battle')" id="tab-battle" class="tab-btn px-4 py-1.5 rounded-full text-sm font-medium text-gray-400 hover:text-white">⚔️ Battle</button>
+  </div>
+</div>
+</nav>
+
+<!-- EXPLORER SCORE -->
+<div id="explorer-bar" class="max-w-7xl mx-auto px-4 pt-4">
+<div class="glass rounded-xl p-3 flex items-center justify-between flex-wrap gap-2">
+  <div class="flex items-center gap-3">
+    <span class="text-sm text-gray-400">Explorer Score:</span>
+    <span id="explorer-score" class="text-lg font-bold text-violet-400">0</span>
+    <span class="text-sm text-gray-500">cities explored</span>
+  </div>
+  <div id="badges" class="flex gap-2 flex-wrap"></div>
+</div>
+</div>
+
+<!-- EXPLORE TAB -->
+<div id="panel-explore" class="max-w-7xl mx-auto px-4 py-6">
+<!-- City Selector -->
+<div class="mb-6">
+  <h2 class="text-lg font-semibold mb-3">Choose a City</h2>
+  <div id="city-selector" class="flex gap-2 flex-wrap"></div>
+</div>
+
+<!-- Vibe Filters -->
+<div class="mb-4">
+  <div class="flex items-center gap-2 mb-2">
+    <span class="text-sm text-gray-400">Filter by vibe:</span>
+    <button onclick="clearVibeFilter()" class="text-xs text-violet-400 hover:underline">Clear</button>
+  </div>
+  <div id="vibe-filters" class="flex gap-2 flex-wrap"></div>
+</div>
+
+<!-- Map -->
+<div class="mb-6 rounded-xl overflow-hidden border border-white/10" style="height: 350px;">
+  <div id="map" style="height:100%; width:100%;"></div>
+</div>
+
+<!-- Add Custom Street -->
+<div class="mb-6 glass rounded-xl p-4">
+  <h3 class="text-sm font-semibold mb-2 text-gray-300">➕ Add a Custom Street</h3>
+  <div class="flex gap-2">
+    <input id="custom-street-input" type="text" placeholder="Type a street name..." class="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-violet-500" />
+    <button onclick="addCustomStreet()" class="bg-violet-600 hover:bg-violet-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors">Add</button>
+  </div>
+  <p class="text-xs text-gray-500 mt-1">Or click anywhere on the map to add a street at that location</p>
+</div>
+
+<!-- Streets Grid -->
+<div id="streets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+</div>
+
+<!-- RANK TAB -->
+<div id="panel-rank" class="max-w-7xl mx-auto px-4 py-6 hidden">
+<div class="flex items-center justify-between mb-6">
+  <h2 class="text-xl font-bold">My Top 10 Streets</h2>
+  <div class="flex gap-2">
+    <button onclick="shareAsLink()" class="glass px-4 py-2 rounded-lg text-sm hover:bg-white/10 transition-colors">🔗 Share Link</button>
+    <button onclick="generateGraphic()" class="bg-gradient-to-r from-violet-600 to-pink-600 px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90 transition-opacity">📸 Download Graphic</button>
+  </div>
+</div>
+<div id="rank-list" class="space-y-3 mb-8"></div>
+<div id="rank-empty" class="text-center py-16 text-gray-500">
+  <p class="text-4xl mb-3">🏙️</p>
+  <p class="text-lg">No streets ranked yet</p>
+  <p class="text-sm">Go to Explore and add streets to your list!</p>
+</div>
+
+<!-- Recommendations -->
+<div id="recommendations" class="mt-8 hidden">
+  <h3 class="text-lg font-semibold mb-4">📍 Things to Do on Your Streets</h3>
+  <div id="recs-list" class="space-y-4"></div>
+</div>
+</div>
+
+<!-- BATTLE TAB -->
+<div id="panel-battle" class="max-w-7xl mx-auto px-4 py-6 hidden">
+<div class="text-center mb-8">
+  <h2 class="text-2xl font-bold mb-2">⚔️ Street Battle</h2>
+  <p class="text-gray-400">Which street wins? Pick your favorite in each matchup!</p>
+  <p id="battle-progress" class="text-sm text-violet-400 mt-2"></p>
+</div>
+<div id="battle-arena" class="flex flex-col md:flex-row gap-6 items-stretch justify-center max-w-3xl mx-auto"></div>
+<div id="battle-result" class="text-center hidden">
+  <h3 class="text-2xl font-bold mb-2">🏆 Champion Street</h3>
+  <div id="battle-winner" class="glass rounded-xl p-6 inline-block mt-4"></div>
+  <button onclick="startBattle()" class="block mx-auto mt-6 bg-violet-600 hover:bg-violet-700 px-6 py-2 rounded-lg font-medium transition-colors">Battle Again</button>
+</div>
+<div id="battle-empty" class="text-center py-16 text-gray-500">
+  <p class="text-4xl mb-3">⚔️</p>
+  <p>Add at least 4 streets to your Top 10 to start a battle!</p>
+</div>
+</div>
+
+<!-- SHARE GRAPHIC (hidden, for html2canvas) -->
+<div id="share-graphic" style="position:absolute;left:-9999px;top:0;width:600px;" class="share-card">
+<div style="background:linear-gradient(135deg,#0f0c29,#302b63,#24243e);padding:40px;border-radius:20px;">
+  <h2 style="font-size:28px;font-weight:700;background:linear-gradient(to right,#a78bfa,#f472b6);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:8px;">My Top 10 US Streets</h2>
+  <p style="color:#9ca3af;font-size:14px;margin-bottom:24px;">streetranker.app</p>
+  <div id="share-list"></div>
+  <div style="margin-top:20px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.1);display:flex;justify-content:space-between;align-items:center;">
+    <span style="color:#6b7280;font-size:12px;">Made with 🏙️ Street Ranker</span>
+    <div id="share-badges" style="display:flex;gap:6px;"></div>
+  </div>
+</div>
+</div>
+
+<!-- SHARE LINK TOAST -->
+<div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 glass px-6 py-3 rounded-full text-sm font-medium transition-all opacity-0 pointer-events-none z-50">Link copied!</div>
+
+<script>
+// ============================================================
+// DATA
+// ============================================================
+const VIBES = {
+  music: { emoji: '🎵', label: 'Live Music', color: '#a78bfa' },
+  food: { emoji: '🍕', label: 'Food Scene', color: '#f97316' },
+  shopping: { emoji: '🛍️', label: 'Shopping', color: '#ec4899' },
+  art: { emoji: '🎨', label: 'Art & Culture', color: '#06b6d4' },
+  nature: { emoji: '🌳', label: 'Nature', color: '#22c55e' },
+  historic: { emoji: '🏛️', label: 'Historic', color: '#eab308' },
+  nightlife: { emoji: '🌙', label: 'Nightlife', color: '#8b5cf6' },
+  scenic: { emoji: '📸', label: 'Scenic', color: '#14b8a6' },
+};
+
+const NEIGHBORHOODS = {
+  nyc: { 'Lower Manhattan': '#ef4444', 'Midtown': '#3b82f6', 'SoHo/Village': '#22c55e', 'Brooklyn': '#f97316', 'Uptown': '#a855f7', 'Other': '#6b7280' },
+  la: { 'Hollywood': '#ef4444', 'Westside': '#3b82f6', 'Downtown': '#22c55e', 'Beach Cities': '#f97316', 'Other': '#6b7280' },
+  chicago: { 'Loop': '#ef4444', 'North Side': '#3b82f6', 'South Side': '#22c55e', 'Other': '#6b7280' },
+  sf: { 'Downtown': '#ef4444', 'Mission/Castro': '#3b82f6', 'North Beach': '#22c55e', 'Other': '#6b7280' },
+};
+
+const CITIES = {
+  nyc: {
+    name: 'New York City', lat: 40.7580, lng: -73.9855,
+    streets: [
+      { name: 'Broadway', lat: 40.7590, lng: -73.9845, neighborhood: 'Midtown', vibes: ['music','shopping','nightlife','historic'], recs: ['See a Broadway show at Times Square','Visit the Strand Bookstore near Union Square','Grab dinner at Carbone (181 Thompson St)','Walk the Canyon of Heroes in Lower Manhattan','Catch street performers in Herald Square'] },
+      { name: '5th Avenue', lat: 40.7549, lng: -73.9840, neighborhood: 'Midtown', vibes: ['shopping','historic','art'], recs: ['Shop at Saks Fifth Avenue & Bergdorf Goodman','Visit the Metropolitan Museum of Art','See the Rockefeller Center & Top of the Rock','Walk through Central Park along the east side','Holiday window displays (Nov-Jan)'] },
+      { name: 'Bleecker Street', lat: 40.7291, lng: -74.0007, neighborhood: 'SoHo/Village', vibes: ['food','music','shopping'], recs: ["John's of Bleecker Street pizza","Murray's Cheese Shop","Browse vintage shops and boutiques","Live jazz at Smalls Jazz Club","Magnolia Bakery for cupcakes"] },
+      { name: 'Canal Street', lat: 40.7189, lng: -74.0001, neighborhood: 'Lower Manhattan', vibes: ['shopping','food'], recs: ['Explore Chinatown dim sum spots','Joe\'s Shanghai for soup dumplings','Browse street vendors for bargains','Visit the New York Earth Room nearby','Walk to the Manhattan Bridge for views'] },
+      { name: 'Wall Street', lat: 40.7074, lng: -74.0113, neighborhood: 'Lower Manhattan', vibes: ['historic'], recs: ['See the Charging Bull sculpture','Visit Federal Hall National Memorial','Tour the New York Stock Exchange exterior','Walk to the 9/11 Memorial nearby','Stone Street for historic outdoor dining'] },
+      { name: 'Madison Avenue', lat: 40.7630, lng: -73.9712, neighborhood: 'Uptown', vibes: ['shopping','art'], recs: ['High-end shopping (Hermès, Tom Ford)','Visit The Whitney Museum','Browse art galleries in the 70s-80s blocks','Cafe Boulud for French dining','See the Frick Collection'] },
+      { name: 'Houston Street', lat: 40.7265, lng: -73.9962, neighborhood: 'SoHo/Village', vibes: ['food','art','shopping'], recs: ["Katz's Delicatessen for pastrami","Browse SoHo galleries south of Houston","Russ & Daughters for bagels & lox","Visit the New Museum on the Bowery","Street art and murals throughout"] },
+      { name: 'St. Marks Place', lat: 40.7281, lng: -73.9885, neighborhood: 'SoHo/Village', vibes: ['food','nightlife','music','shopping'], recs: ['Crif Dogs hidden speakeasy (PDT)','Mamoun\'s Falafel','Japanese izakayas and ramen shops','Vintage clothing and record stores','Punk rock history and live music venues'] },
+      { name: 'Park Avenue', lat: 40.7690, lng: -73.9654, neighborhood: 'Uptown', vibes: ['historic','scenic'], recs: ['See the MetLife Building (formerly Pan Am)','Walk the Park Avenue Malls (planted medians)','Grand Central Terminal at 42nd','Visit the Waldorf Astoria','Park Avenue Armory for art installations'] },
+      { name: 'Mulberry Street', lat: 40.7191, lng: -73.9973, neighborhood: 'Lower Manhattan', vibes: ['food','historic'], recs: ["Lombardi's Pizza (America's first pizzeria)","Feast of San Gennaro (September)","Alleva Dairy (oldest cheese shop in US)","Italian pastries at Ferrara Bakery","Walk through old Little Italy"] },
+      { name: 'Orchard Street', lat: 40.7195, lng: -73.9901, neighborhood: 'Lower Manhattan', vibes: ['shopping','food','nightlife'], recs: ['Tenement Museum for immigrant history','Trendy boutiques and vintage shops','Cocktail bars and live music venues','Economy Candy for retro sweets','Sunday vintage market'] },
+      { name: 'Atlantic Avenue (Brooklyn)', lat: 40.6865, lng: -73.9774, neighborhood: 'Brooklyn', vibes: ['food','shopping'], recs: ['Sahadi\'s for Middle Eastern groceries','Brooklyn Boulders rock climbing','Barclays Center for events','Mile End Deli for Montreal smoked meat','Antique shops in Boerum Hill section'] },
+      { name: 'Bedford Avenue', lat: 40.7143, lng: -73.9614, neighborhood: 'Brooklyn', vibes: ['food','art','nightlife'], recs: ['Brooklyn Brewery tours','Flea markets on weekends','Trendy cafes and brunch spots','Williamsburg street art walk','Rough Trade for vinyl and live shows'] },
+      { name: 'Bowery', lat: 40.7237, lng: -73.9927, neighborhood: 'Lower Manhattan', vibes: ['art','nightlife','music','historic'], recs: ['New Museum of Contemporary Art','CBGB history and punk heritage','Bowery Ballroom for live music','Restaurant supply shops','Keith Haring murals and street art'] },
+      { name: 'MacDougal Street', lat: 40.7303, lng: -74.0005, neighborhood: 'SoHo/Village', vibes: ['food','music','nightlife'], recs: ['Cafe Wha? (where Dylan & Hendrix played)','Mamoun\'s Falafel (late night staple)','Comedy Cellar for stand-up','Caffe Reggio (oldest cappuccino in US)','Minetta Tavern for the Black Label Burger'] },
+    ]
+  },
+  la: {
+    name: 'Los Angeles', lat: 34.0522, lng: -118.2437,
+    streets: [
+      { name: 'Hollywood Boulevard', lat: 34.1016, lng: -118.3267, neighborhood: 'Hollywood', vibes: ['historic','nightlife','music'], recs: ['Walk of Fame star hunting','TCL Chinese Theatre','Musso & Frank Grill (oldest restaurant)','Hollywood & Highland views','Amoeba Music for vinyl'] },
+      { name: 'Sunset Boulevard', lat: 34.0984, lng: -118.3600, neighborhood: 'Hollywood', vibes: ['music','nightlife','food','scenic'], recs: ['The Sunset Strip live music venues','Chateau Marmont for cocktails','Rainbow Bar & Grill','Sunset Tower Hotel happy hour','Drive the full length from DTLA to PCH'] },
+      { name: 'Melrose Avenue', lat: 34.0836, lng: -118.3558, neighborhood: 'Hollywood', vibes: ['shopping','art','food'], recs: ['Vintage shopping on Melrose west','Pink Wall at Paul Smith','Fairfax flea market on Sundays','Jon & Vinny\'s for Italian','Street art and murals galore'] },
+      { name: 'Rodeo Drive', lat: 34.0677, lng: -118.4010, neighborhood: 'Westside', vibes: ['shopping'], recs: ['Window shop luxury brands','Two Rodeo Drive cobblestone lane','People watching at cafes','Beverly Wilshire Hotel (Pretty Woman)','Nearby Beverly Gardens Park'] },
+      { name: 'Abbot Kinney Boulevard', lat: 33.9919, lng: -118.4677, neighborhood: 'Beach Cities', vibes: ['food','shopping','art'], recs: ['Gjelina for farm-to-table','Intelligentsia Coffee','Art galleries and boutiques','First Fridays art walk','Salt & Straw ice cream'] },
+      { name: 'Venice Boardwalk', lat: 33.9850, lng: -118.4695, neighborhood: 'Beach Cities', vibes: ['art','scenic','food'], recs: ['Muscle Beach outdoor gym','Street performers and artists','Venice Skate Park','Graffiti walls and murals','Sunset from the Venice Pier'] },
+      { name: 'Olvera Street', lat: 34.0577, lng: -118.2381, neighborhood: 'Downtown', vibes: ['food','historic','shopping'], recs: ['Oldest street in LA','Authentic Mexican food stalls','Browse handcrafted goods','Avila Adobe (oldest building)','Dia de los Muertos celebrations'] },
+      { name: 'Spring Street', lat: 34.0456, lng: -118.2494, neighborhood: 'Downtown', vibes: ['food','art','nightlife'], recs: ['Historic Broadway theater district','Rooftop bars at Ace Hotel','Grand Central Market food hall','DTLA Art Walk (2nd Thursday)','Last Bookstore'] },
+      { name: 'Ocean Avenue (Santa Monica)', lat: 34.0137, lng: -118.4970, neighborhood: 'Beach Cities', vibes: ['scenic','nature','food'], recs: ['Palisades Park ocean views','Santa Monica Pier & rides','Third Street Promenade nearby','Watch sunset from the bluffs','Bike path to Venice'] },
+      { name: 'La Brea Avenue', lat: 34.0633, lng: -118.3443, neighborhood: 'Hollywood', vibes: ['food','shopping','art'], recs: ['La Brea Tar Pits & Museum','Republique bakery & restaurant','Vintage and antique shops','Animal-style at In-N-Out','LACMA across the street'] },
+      { name: 'Figueroa Street', lat: 34.0430, lng: -118.2660, neighborhood: 'Downtown', vibes: ['historic','food'], recs: ['LA Live entertainment complex','The Broad museum','Walk to Staples/Crypto arena','Grand Park and City Hall','Philippe The Original (French dip)'] },
+      { name: 'Sawtelle Boulevard', lat: 34.0343, lng: -118.4401, neighborhood: 'Westside', vibes: ['food'], recs: ['LA\'s Japantown dining','Tsujita ramen','Giant Robot gallery/shop','Shunji for omakase sushi','Nijiya Market for Japanese groceries'] },
+      { name: 'Highland Avenue', lat: 34.1017, lng: -118.3386, neighborhood: 'Hollywood', vibes: ['historic','nightlife'], recs: ['Hollywood Bowl concerts','Hollywood & Highland center','Yamashiro restaurant views','Access to Griffith Park trails','Franklin Village bars'] },
+      { name: 'Pacific Coast Highway', lat: 34.0259, lng: -118.5170, neighborhood: 'Beach Cities', vibes: ['scenic','nature'], recs: ['Drive from Santa Monica to Malibu','Point Dume for whale watching','Neptune\'s Net seafood','El Matador State Beach','Malibu Farm Cafe on the pier'] },
+      { name: 'Grand Avenue (DTLA)', lat: 34.0544, lng: -118.2498, neighborhood: 'Downtown', vibes: ['art','historic'], recs: ['Walt Disney Concert Hall','The Broad contemporary art','MOCA museum','Grand Park events','Otium restaurant'] },
+    ]
+  },
+  chicago: {
+    name: 'Chicago', lat: 41.8781, lng: -87.6298,
+    streets: [
+      { name: 'Michigan Avenue', lat: 41.8953, lng: -87.6244, neighborhood: 'Loop', vibes: ['shopping','historic','scenic'], recs: ['Magnificent Mile shopping','Art Institute of Chicago','Millennium Park & Cloud Gate','Tribune Tower architecture','Water Tower Place'] },
+      { name: 'State Street', lat: 41.8827, lng: -87.6278, neighborhood: 'Loop', vibes: ['shopping','historic','food'], recs: ["Macy's on State Street (Marshall Field's)","Chicago Theatre photo op","Palmer House Hotel lobby","Loop street art and murals","Garrett Popcorn Shops"] },
+      { name: 'Clark Street', lat: 41.9480, lng: -87.6553, neighborhood: 'North Side', vibes: ['food','nightlife','music'], recs: ['Wrigleyville bars on game days','Twin Anchors for ribs','Lincoln Park Zoo (free!)','Second City comedy shows','Kingston Mines for blues'] },
+      { name: 'Milwaukee Avenue', lat: 41.9103, lng: -87.6770, neighborhood: 'North Side', vibes: ['food','art','nightlife'], recs: ['Wicker Park bar scene','Piece Brewery & Pizzeria','Flat Iron Arts Building','Revolution Brewing taproom','Double Door music venue area'] },
+      { name: 'Devon Avenue', lat: 41.9975, lng: -87.6699, neighborhood: 'North Side', vibes: ['food','shopping'], recs: ['Little India restaurants','Sabri Nihari for Pakistani food','Sari and jewelry shops','Argo Georgian Bakery','International grocery stores'] },
+      { name: 'Rush Street', lat: 41.8998, lng: -87.6269, neighborhood: 'Loop', vibes: ['nightlife','food'], recs: ['Gibson\'s Bar & Steakhouse','Cocktail bars and clubs','Late-night dining scene','People watching on Gold Coast','Maple & Ash steakhouse'] },
+      { name: 'Halsted Street', lat: 41.8833, lng: -87.6465, neighborhood: 'Loop', vibes: ['food','nightlife','historic'], recs: ['Greektown restaurants','Au Cheval for burgers','Boystown nightlife (North Halsted)','Steppenwolf Theatre','Chicago\'s longest street'] },
+      { name: 'Armitage Avenue', lat: 41.9178, lng: -87.6497, neighborhood: 'North Side', vibes: ['shopping','food'], recs: ['Lincoln Park boutique shopping','Summer House Santa Monica restaurant','Webster Place shops','Cafe Ba-Ba-Reeba tapas','Armitage-Halsted historic district'] },
+      { name: 'Wacker Drive', lat: 41.8870, lng: -87.6354, neighborhood: 'Loop', vibes: ['scenic','historic'], recs: ['Chicago Riverwalk dining & bars','Architecture boat tours depart here','Two-level road (upper & lower)','Willis Tower nearby','River North gallery district'] },
+      { name: 'Division Street', lat: 41.9034, lng: -87.6722, neighborhood: 'North Side', vibes: ['nightlife','food'], recs: ['Wicker Park bar crawl','The Violet Hour cocktails','Big Star tacos & whiskey','Rainbo Club dive bar','Ruxbin for creative dining'] },
+      { name: 'Lake Shore Drive', lat: 41.9100, lng: -87.6166, neighborhood: 'Loop', vibes: ['scenic','nature'], recs: ['Drive along Lake Michigan','North Avenue Beach','Lakefront Trail biking/running','Museum Campus (Field Museum, Shedd)','Oak Street Beach'] },
+      { name: 'Maxwell Street', lat: 41.8656, lng: -87.6536, neighborhood: 'South Side', vibes: ['food','historic'], recs: ['Maxwell Street Polish sausage','Sunday market tradition','Blues music heritage','Jim\'s Original hot dogs','UIC campus area exploration'] },
+      { name: 'Randolph Street', lat: 41.8846, lng: -87.6310, neighborhood: 'Loop', vibes: ['food','art'], recs: ['Restaurant Row (West Randolph)','Girl & The Goat','Chicago Cultural Center','Joffrey Ballet performances','Revival Food Hall'] },
+      { name: 'Wells Street', lat: 41.8996, lng: -87.6341, neighborhood: 'Loop', vibes: ['food','nightlife'], recs: ['Old Town ale houses','Second City & Zanies comedy','Wells Street Bridge views','Mr. Beef Italian beef sandwich','North Side bar district'] },
+      { name: 'Oak Street', lat: 41.9012, lng: -87.6262, neighborhood: 'Loop', vibes: ['shopping','scenic'], recs: ['Oak Street Beach','Luxury boutique shopping','Drake Hotel afternoon tea','Gold Coast mansion walk','Newberry Library nearby'] },
+    ]
+  },
+  sf: {
+    name: 'San Francisco', lat: 37.7749, lng: -122.4194,
+    streets: [
+      { name: 'Lombard Street', lat: 37.8021, lng: -122.4187, neighborhood: 'North Beach', vibes: ['scenic','historic'], recs: ['Drive the crookedest street','Photo ops from the top','Stunning garden switchbacks','Walk to Coit Tower after','North Beach cafes nearby'] },
+      { name: 'Haight Street', lat: 37.7694, lng: -122.4473, neighborhood: 'Other', vibes: ['shopping','music','historic'], recs: ['Summer of Love history','Amoeba Music SF','Vintage clothing shops','Buena Vista Park views','Hippie Hill in Golden Gate Park'] },
+      { name: 'Mission Street', lat: 37.7600, lng: -122.4148, neighborhood: 'Mission/Castro', vibes: ['food','art','nightlife'], recs: ['Mission murals in Balmy Alley','La Taqueria burritos','Dolores Park hangout','Bi-Rite Creamery','Dates and live music at The Chapel'] },
+      { name: 'Valencia Street', lat: 37.7618, lng: -122.4214, neighborhood: 'Mission/Castro', vibes: ['food','shopping','art'], recs: ['Tartine Bakery','826 Valencia pirate store','Bookstores and vintage shops','Craft cocktails at ABV','Street art walking tour'] },
+      { name: 'Castro Street', lat: 37.7609, lng: -122.4350, neighborhood: 'Mission/Castro', vibes: ['historic','nightlife','food'], recs: ['Castro Theatre landmark','LGBTQ+ history walking tour','Hot Cookie bakery','Twin Peaks bar','Harvey Milk Plaza'] },
+      { name: 'Grant Avenue', lat: 37.7942, lng: -122.4070, neighborhood: 'Downtown', vibes: ['food','shopping','historic'], recs: ['Chinatown Dragon Gate','Dim sum at various spots','Souvenir and herb shops','Grant Avenue galleries','Li Po Cocktail Lounge'] },
+      { name: 'Fillmore Street', lat: 37.7873, lng: -122.4343, neighborhood: 'Other', vibes: ['shopping','food','music'], recs: ['Fillmore Jazz District history','Boutique shopping in Pacific Heights','The Fillmore music venue','State Bird Provisions (nearby)','Jane the Bakery'] },
+      { name: 'Columbus Avenue', lat: 37.7983, lng: -122.4075, neighborhood: 'North Beach', vibes: ['food','historic','nightlife'], recs: ['City Lights Bookstore','Vesuvio Cafe (Beat Generation)','North Beach Italian dining','Tosca Cafe historic bar','Cafe Trieste for espresso'] },
+      { name: 'Market Street', lat: 37.7850, lng: -122.4100, neighborhood: 'Downtown', vibes: ['shopping','historic','scenic'], recs: ['Ferry Building Marketplace','Ride the F-line vintage streetcars','Embarcadero waterfront','Twitter/X HQ area','Powell Street cable car turnaround'] },
+      { name: 'Divisadero Street', lat: 37.7750, lng: -122.4378, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['The Mill for toast & coffee','Nopa restaurant','Independent music venue','Emporium SF arcade bar','Alamo Square Painted Ladies view'] },
+      { name: 'Irving Street', lat: 37.7637, lng: -122.4640, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Sunset District neighborhood feel','Asian restaurants and bakeries','Arizmendi Bakery','San Tung chicken wings','Quick access to Golden Gate Park'] },
+      { name: 'Polk Street', lat: 37.7920, lng: -122.4210, neighborhood: 'Downtown', vibes: ['food','nightlife','shopping'], recs: ['Swans Oyster Depot','Cocktail bars galore','Cheese Plus artisan shop','Belcampo Meat Co','Russian Hill neighborhood walks'] },
+      { name: 'Embarcadero', lat: 37.7936, lng: -122.3930, neighborhood: 'Downtown', vibes: ['scenic','food'], recs: ['Ferry Building food artisans','Walk to Fisherman\'s Wharf','Bay Bridge views at night','Exploratorium museum','Hog Island Oyster Co'] },
+      { name: 'Clement Street', lat: 37.7830, lng: -122.4620, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Inner Richmond food corridor','Burma Superstar','Green Apple Books','Dim sum spots','Farmers market on Sundays'] },
+      { name: 'Chestnut Street', lat: 37.8005, lng: -122.4370, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Marina District boutiques','A16 pizza & wine','Tipsy Pig gastropub','Jamba Juice original location area','Walk to Palace of Fine Arts'] },
+    ]
+  },
+  miami: {
+    name: 'Miami', lat: 25.7617, lng: -80.1918,
+    streets: [
+      { name: 'Ocean Drive', lat: 25.7812, lng: -80.1300, neighborhood: 'Other', vibes: ['nightlife','scenic','food','historic'], recs: ['Art Deco architecture walk','Mango\'s Tropical Cafe','People watching at sidewalk cafes','Versace Mansion (Villa Casa Casuarina)','South Beach sunset views'] },
+      { name: 'Collins Avenue', lat: 25.7907, lng: -80.1303, neighborhood: 'Other', vibes: ['shopping','food','scenic'], recs: ['Fontainebleau Miami Beach','Faena Hotel & Theater','Mid-Beach boutique shopping','The Setai for cocktails','Walk from South Beach to Bal Harbour'] },
+      { name: 'Calle Ocho (8th Street)', lat: 25.7655, lng: -80.2193, neighborhood: 'Other', vibes: ['food','music','historic','art'], recs: ['Little Havana cultural walk','Versailles Restaurant Cuban food','Domino Park','Calle Ocho Walk of Fame','Cigar shops and live salsa'] },
+      { name: 'Lincoln Road', lat: 25.7907, lng: -80.1375, neighborhood: 'Other', vibes: ['shopping','food','art'], recs: ['Pedestrian mall with shops','Books & Books independent bookstore','Sunday farmers market','Art galleries and pop-ups','People watching at outdoor cafes'] },
+      { name: 'Española Way', lat: 25.7870, lng: -80.1338, neighborhood: 'Other', vibes: ['food','art','historic'], recs: ['Mediterranean architecture','Al Capone\'s former gambling HQ','Art studios and galleries','Hosteria Romana Italian food','Weekend artisan market'] },
+      { name: 'Brickell Avenue', lat: 25.7594, lng: -80.1907, neighborhood: 'Other', vibes: ['food','nightlife','shopping'], recs: ['Brickell City Centre shopping','Rooftop bars with skyline views','Komodo restaurant','Underline linear park','Financial district energy'] },
+      { name: 'Wynwood Walls Area (NW 2nd Ave)', lat: 25.8012, lng: -80.1993, neighborhood: 'Other', vibes: ['art','food','nightlife'], recs: ['Wynwood Walls street art','Zak the Baker','Wynwood Brewing Company','Art galleries monthly walk','Coyo Taco late night'] },
+      { name: 'Flagler Street', lat: 25.7743, lng: -80.1937, neighborhood: 'Other', vibes: ['shopping','historic'], recs: ['Downtown Miami main street','Historic courthouse buildings','Electronics and jewelry shops','Easy access to Bayfront Park','Cultural melting pot'] },
+      { name: 'Miracle Mile (Coral Gables)', lat: 25.7495, lng: -80.2590, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Mediterranean Revival architecture','Books & Books Coral Gables','Actors\' Playhouse theater','Ortanique restaurant','Walk to Biltmore Hotel'] },
+      { name: 'Washington Avenue', lat: 25.7845, lng: -80.1340, neighborhood: 'Other', vibes: ['nightlife','food'], recs: ['Club scene and bars','Joe\'s Stone Crab (seasonal)','Late-night eats','Tattoo parlors and shops','South Beach nightlife hub'] },
+      { name: 'Arthur Godfrey Road (41st St)', lat: 25.8143, lng: -80.1341, neighborhood: 'Other', vibes: ['food'], recs: ['Local dining away from tourists','Roasters n Toasters deli','Mid-Beach neighborhood feel','Beach access at 41st Street','Affordable eats'] },
+      { name: 'Giralda Avenue (Coral Gables)', lat: 25.7493, lng: -80.2571, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Restaurant Row dining','Bulla Gastrobar','Fritz & Franz Bierhaus','Pedestrian-friendly evening strolls','European village atmosphere'] },
+      { name: 'Main Highway (Coconut Grove)', lat: 25.7269, lng: -80.2419, neighborhood: 'Other', vibes: ['nature','food','shopping'], recs: ['Vizcaya Museum & Gardens','CocoWalk shopping center','Peacocks roaming free','Lulu in the Grove','Coconut Grove Arts Festival (Feb)'] },
+      { name: 'NE 40th Street (Design District)', lat: 25.8135, lng: -80.1933, neighborhood: 'Other', vibes: ['shopping','art'], recs: ['Luxury design showrooms','ICA Miami museum','Palm Court architecture','Michael\'s Genuine Food & Drink','Public art installations'] },
+      { name: 'Crandon Boulevard (Key Biscayne)', lat: 25.6938, lng: -80.1617, neighborhood: 'Other', vibes: ['nature','scenic'], recs: ['Crandon Park Beach','Bill Baggs State Park lighthouse','Kayaking in mangroves','Rusty Pelican restaurant views','Biking along the causeway'] },
+    ]
+  },
+  austin: {
+    name: 'Austin', lat: 30.2672, lng: -97.7431,
+    streets: [
+      { name: '6th Street', lat: 30.2674, lng: -97.7393, neighborhood: 'Other', vibes: ['music','nightlife','food'], recs: ['Live music on every block','Dirty Sixth bar crawl','Esther\'s Follies comedy','Easy Tiger beer garden','SXSW epicenter'] },
+      { name: 'South Congress Avenue', lat: 30.2497, lng: -97.7494, neighborhood: 'Other', vibes: ['shopping','food','music','art'], recs: ['I Love You So Much mural','Allen\'s Boots','Home Slice Pizza','Jo\'s Coffee','Vintage shops and food trucks'] },
+      { name: 'Rainey Street', lat: 30.2579, lng: -97.7388, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Bungalow bar hopping','Craft cocktails at Emmer & Rye','Food truck paradise','Container Bar','Historic homes turned bars'] },
+      { name: 'East 6th Street', lat: 30.2640, lng: -97.7268, neighborhood: 'Other', vibes: ['food','nightlife','music','art'], recs: ['Hipper than Dirty 6th','Whisler\'s mezcal bar','Via 313 Detroit-style pizza','La Barbecue','Graffiti Park area'] },
+      { name: 'South Lamar Boulevard', lat: 30.2477, lng: -97.7676, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Alamo Drafthouse original','Uchi sushi','Barton Springs Pool nearby','Thai Fresh restaurant','South Lamar food trucks'] },
+      { name: 'Congress Avenue', lat: 30.2729, lng: -97.7444, neighborhood: 'Other', vibes: ['historic','scenic','food'], recs: ['Watch 1.5M bats at Congress Bridge','Texas State Capitol','Walk to Lady Bird Lake','Fareground food hall','Historic Paramount Theatre'] },
+      { name: 'Red River Street', lat: 30.2680, lng: -97.7353, neighborhood: 'Other', vibes: ['music','nightlife'], recs: ['Live music capital corridor','Mohawk outdoor stage','Stubb\'s BBQ & concerts','Cheer Up Charlies','Red River Cultural District'] },
+      { name: 'Barton Springs Road', lat: 30.2614, lng: -97.7677, neighborhood: 'Other', vibes: ['nature','food'], recs: ['Barton Springs Pool (68°F year-round)','Zilker Park access','Shady Grove restaurant','Umlauf Sculpture Garden','Zilker Botanical Garden'] },
+      { name: 'Manor Road', lat: 30.2749, lng: -97.7205, neighborhood: 'Other', vibes: ['food'], recs: ['Dai Due butcher shop & restaurant','Hoover\'s Cooking comfort food','Flat Track Coffee','Neighborhood gem dining','El Chile Cafe y Bar'] },
+      { name: 'South 1st Street', lat: 30.2482, lng: -97.7526, neighborhood: 'Other', vibes: ['food','art','shopping'], recs: ['Elizabeth Street Cafe','Bouldin Creek Coffee','Street murals and art','Odd Duck farm-to-table','Vintage shopping'] },
+      { name: 'Guadalupe Street (The Drag)', lat: 30.2864, lng: -97.7414, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['UT Austin campus vibes','Hole in the Wall live music','Waterloo Records','Toy Joy novelty shop','Cheap eats and coffee shops'] },
+      { name: 'Burnet Road', lat: 30.3262, lng: -97.7395, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Ramen Tatsu-Ya','The ABGB brewpub','Top Notch Hamburgers (Dazed & Confused)','Vintage shopping at North Loop','Pinthouse Pizza'] },
+      { name: 'East Cesar Chavez', lat: 30.2555, lng: -97.7275, neighborhood: 'Other', vibes: ['food','art'], recs: ['East Austin murals','Pueblo Viejo food truck','Cenote coffee','Tamale House East','Local art galleries'] },
+      { name: 'West 6th Street', lat: 30.2694, lng: -97.7502, neighborhood: 'Other', vibes: ['nightlife','food'], recs: ['Upscale bar scene','Parkside restaurant','Craft cocktail bars','Weekend brunch spots','More chill than Dirty 6th'] },
+      { name: 'Oltorf Street', lat: 30.2370, lng: -97.7539, neighborhood: 'Other', vibes: ['food'], recs: ['International food corridor','Pho Thaison Vietnamese','Taqueria Los Altos','Asian grocery stores','Affordable hidden gems'] },
+    ]
+  },
+  nashville: {
+    name: 'Nashville', lat: 36.1627, lng: -86.7816,
+    streets: [
+      { name: 'Broadway', lat: 36.1583, lng: -86.7764, neighborhood: 'Other', vibes: ['music','nightlife','food','historic'], recs: ['Honky Tonk Highway live music','Tootsies Orchid Lounge','Robert\'s Western World','Hattie B\'s Hot Chicken','Ryman Auditorium nearby'] },
+      { name: '12th Avenue South', lat: 36.1460, lng: -86.7870, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Edley\'s BBQ','White\'s Mercantile','Imogene + Willie jeans','Draper James (Reese Witherspoon\'s shop)','Mas Tacos Por Favor'] },
+      { name: 'Music Row (16th/17th Ave)', lat: 36.1512, lng: -86.7930, neighborhood: 'Other', vibes: ['music','historic'], recs: ['RCA Studio B tours','Historic recording studios','Musica sculpture','Country Music Hall of Fame nearby','Owen Bradley Park'] },
+      { name: 'Gallatin Avenue', lat: 36.1930, lng: -86.7435, neighborhood: 'Other', vibes: ['food','music','shopping'], recs: ['East Nashville\'s main drag','Butcher & Bee restaurant','The 5 Spot live music','Fond Object Records','Jeni\'s Splendid Ice Creams'] },
+      { name: '5th Avenue (Germantown)', lat: 36.1748, lng: -86.7831, neighborhood: 'Other', vibes: ['food','historic'], recs: ['Germantown Cafe','Monell\'s family-style dining','City House Italian','Historic architecture walk','Farmers market at Bicentennial Mall'] },
+      { name: 'Charlotte Avenue', lat: 36.1617, lng: -86.8050, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Nations neighborhood dining','Hathorne restaurant','Craft breweries','Sylvan Park area','Diverse international food'] },
+      { name: 'Elliston Place', lat: 36.1538, lng: -86.8013, neighborhood: 'Other', vibes: ['food','music'], recs: ['Elliston Place Soda Shop','Exit/In live music venue','Rotier\'s burgers','Rock Block area','Vanderbilt campus nearby'] },
+      { name: 'Dickerson Pike', lat: 36.1960, lng: -86.7647, neighborhood: 'Other', vibes: ['food'], recs: ['International food corridor','Prince\'s Hot Chicken (original)','Kurdish, Somali, Mexican restaurants','Affordable hidden gems','Authentic global flavors'] },
+      { name: 'Demonbreun Street', lat: 36.1535, lng: -86.7804, neighborhood: 'Other', vibes: ['nightlife','food'], recs: ['Midtown bar scene','Whiskey Row bars','Nashville skyline views','Live music in Midtown','Assembly Food Hall nearby'] },
+      { name: 'Jefferson Street', lat: 36.1760, lng: -86.7920, neighborhood: 'Other', vibes: ['historic','music','food'], recs: ['Historic Black Nashville corridor','Fisk University campus','Buchanan Street murals','Slim & Husky\'s pizza','Civil rights history walking tour'] },
+      { name: 'Nolensville Pike', lat: 36.1190, lng: -86.7600, neighborhood: 'Other', vibes: ['food'], recs: ['Most diverse food street in Nashville','Kurdish grocery stores','Plaza Mariachi','Taqueria San Luis','International farmers market'] },
+      { name: 'West End Avenue', lat: 36.1523, lng: -86.8080, neighborhood: 'Other', vibes: ['food','historic'], recs: ['Vanderbilt University area','Centennial Park & Parthenon replica','Catbird Seat (tasting menu)','Patterson House cocktails','Frist Art Museum nearby'] },
+      { name: '8th Avenue South', lat: 36.1430, lng: -86.7810, neighborhood: 'Other', vibes: ['food','nightlife','music'], recs: ['Bastion cocktail bar','Eighth & Roast coffee','Jackalope Brewing','3rd & Lindsley live music','Neighborhood bar scene'] },
+      { name: 'Main Street (East Nashville)', lat: 36.1695, lng: -86.7590, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Five Points area','Pharmacy Burger','Grimey\'s record shop','Barista Parlor','Local boutiques'] },
+      { name: 'Printer\'s Alley', lat: 36.1630, lng: -86.7780, neighborhood: 'Other', vibes: ['nightlife','music','historic'], recs: ['Historic nightlife alley since 1940s','Skull\'s Rainbow Room','Live jazz and blues','Bourbon Street Blues Bar','Nashville Underground'] },
+    ]
+  },
+  nola: {
+    name: 'New Orleans', lat: 29.9511, lng: -90.0715,
+    streets: [
+      { name: 'Bourbon Street', lat: 29.9584, lng: -90.0658, neighborhood: 'Other', vibes: ['nightlife','music','food'], recs: ['Live jazz and blues clubs','Pat O\'Brien\'s Hurricane cocktail','Galatoire\'s fine dining','Balcony people watching','Mardi Gras epicenter'] },
+      { name: 'Royal Street', lat: 29.9582, lng: -90.0642, neighborhood: 'Other', vibes: ['art','shopping','music','historic'], recs: ['Art galleries and antique shops','Street musicians and performers','Brennan\'s Restaurant','M.S. Rau Antiques','Historic architecture'] },
+      { name: 'Frenchmen Street', lat: 29.9632, lng: -90.0572, neighborhood: 'Other', vibes: ['music','nightlife','food','art'], recs: ['Best live music street in NOLA','Spotted Cat Music Club','d.b.a. bar','Frenchmen Art Market','The Maison live jazz'] },
+      { name: 'Magazine Street', lat: 29.9300, lng: -90.0900, neighborhood: 'Other', vibes: ['shopping','food','art'], recs: ['6 miles of boutiques & galleries','Dat Dog gourmet hot dogs','Sucré desserts','Vintage and antique shops','Local designer boutiques'] },
+      { name: 'St. Charles Avenue', lat: 29.9350, lng: -90.0920, neighborhood: 'Other', vibes: ['historic','scenic'], recs: ['Ride the St. Charles streetcar','Garden District mansions','Commander\'s Palace','Columns Hotel porch drinks','Oak-lined avenue'] },
+      { name: 'Decatur Street', lat: 29.9580, lng: -90.0615, neighborhood: 'Other', vibes: ['food','shopping','historic'], recs: ['Cafe Du Monde beignets','French Market shopping','Central Grocery muffuletta','Jackson Square artists','Steamboat Natchez dock'] },
+      { name: 'Chartres Street', lat: 29.9560, lng: -90.0635, neighborhood: 'Other', vibes: ['historic','food','art'], recs: ['Napoleon House bar','Historic Ursuline Convent','Muriel\'s Jackson Square','Faulkner House Books','Old Pharmacy Museum'] },
+      { name: 'Esplanade Avenue', lat: 29.9640, lng: -90.0550, neighborhood: 'Other', vibes: ['historic','scenic','nature'], recs: ['Creole mansions architecture','Walk to City Park','New Orleans Museum of Art','Terranova\'s Italian grocery','Bayou St. John access'] },
+      { name: 'Canal Street', lat: 29.9530, lng: -90.0700, neighborhood: 'Other', vibes: ['historic','shopping'], recs: ['Widest main street in America','Palace Cafe for turtle soup','Saenger Theatre shows','Streetcar rides','Mardi Gras parade route'] },
+      { name: 'Tchoupitoulas Street', lat: 29.9435, lng: -90.0600, neighborhood: 'Other', vibes: ['nightlife','food','art'], recs: ['Warehouse District galleries','Peche Seafood Grill','Mardi Gras World tours','Jacques-Imo\'s Cafe (Uptown)','Tipitina\'s music venue'] },
+      { name: 'Oak Street', lat: 29.9295, lng: -90.1230, neighborhood: 'Other', vibes: ['food','music'], recs: ['Camellia Grill','Jacques-Imo\'s Cafe','Maple Leaf Bar live music','Po-boy Festival (Nov)','Neighborhood bookshops'] },
+      { name: 'Rampart Street', lat: 29.9600, lng: -90.0700, neighborhood: 'Other', vibes: ['music','historic'], recs: ['Congo Square history','Louis Armstrong Park','Mahalia Jackson Theater','Treme neighborhood','Jazz origins walking tour'] },
+      { name: 'Toulouse Street', lat: 29.9580, lng: -90.0650, neighborhood: 'Other', vibes: ['food','historic'], recs: ['Arnaud\'s classic Creole','Hermann-Grima House museum','French Quarter architecture','Irvin Mayfield\'s Jazz Playhouse','Old Absinthe House'] },
+      { name: 'Camp Street', lat: 29.9456, lng: -90.0730, neighborhood: 'Other', vibes: ['art','food'], recs: ['Contemporary Art Center','Warehouse District galleries','Willa Jean bakery','First Saturday gallery walks','National WWII Museum nearby'] },
+      { name: 'Dauphine Street', lat: 29.9590, lng: -90.0655, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['SoBou restaurant','Sylvain bistro','Cosimo\'s Bar','Quieter French Quarter street','Historic B&Bs and guesthouses'] },
+    ]
+  },
+  seattle: {
+    name: 'Seattle', lat: 47.6062, lng: -122.3321,
+    streets: [
+      { name: 'Pike Place', lat: 47.6097, lng: -122.3425, neighborhood: 'Other', vibes: ['food','shopping','scenic','historic'], recs: ['Pike Place Market fish throwing','Original Starbucks','Piroshky Piroshky bakery','Pike Place Chowder','Flower vendors and craft stalls'] },
+      { name: 'Broadway (Capitol Hill)', lat: 47.6145, lng: -122.3210, neighborhood: 'Other', vibes: ['nightlife','food','shopping','art'], recs: ['Capitol Hill nightlife scene','Dick\'s Drive-In burgers','Elliott Bay Book Company','Neumos live music','Dance Steps on Broadway art'] },
+      { name: 'Ballard Avenue', lat: 47.6664, lng: -122.3845, neighborhood: 'Other', vibes: ['food','nightlife','shopping'], recs: ['Stoneburner restaurant','The Walrus and the Carpenter oysters','Sunday farmers market','Craft brewery district','Nordic heritage sites'] },
+      { name: 'Fremont Avenue', lat: 47.6510, lng: -122.3501, neighborhood: 'Other', vibes: ['art','food','shopping'], recs: ['Fremont Troll sculpture','Lenin statue','Theo Chocolate factory tours','Fremont Brewing','Sunday vintage market'] },
+      { name: '1st Avenue', lat: 47.6070, lng: -122.3380, neighborhood: 'Other', vibes: ['food','art','nightlife'], recs: ['Walk from Pike Place to Pioneer Square','Seattle Art Museum','Showbox music venue','Pioneer Square galleries','Waterfront access'] },
+      { name: 'Aurora Avenue (Fremont)', lat: 47.6500, lng: -122.3471, neighborhood: 'Other', vibes: ['food'], recs: ['Taco trucks and diners','View of Aurora Bridge','Beth\'s Cafe giant omelets','Eclectic roadside stops','Local neighborhood feel'] },
+      { name: 'University Way (The Ave)', lat: 47.6596, lng: -122.3128, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['UW campus area','Cheap international eats','Thai Tom (tiny legendary spot)','Scarecrow Video','Bookstores and cafes'] },
+      { name: 'Alki Avenue SW', lat: 47.5811, lng: -122.4093, neighborhood: 'Other', vibes: ['scenic','nature','food'], recs: ['Alki Beach boardwalk','Seattle skyline views','Marination Ma Kai Hawaiian','Beach volleyball','Alki Lighthouse'] },
+      { name: 'Rainier Avenue S', lat: 47.5643, lng: -122.2997, neighborhood: 'Other', vibes: ['food'], recs: ['Columbia City diverse dining','Pho Bac Vietnamese','Ethiopian restaurants','Bob\'s Quality Meats','Island Soul Caribbean'] },
+      { name: 'Pine Street (Downtown)', lat: 47.6117, lng: -122.3370, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Pacific Place shopping','Westlake Center','Walk to convention center','Urban coffee shops','Downtown Seattle hub'] },
+      { name: 'NW Market Street (Ballard)', lat: 47.6690, lng: -122.3850, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Ballard Locks fish ladder','Larsen\'s Danish Bakery','Hot Cakes lava cakes','Market Street shops','Scandinavian heritage'] },
+      { name: 'Jackson Street', lat: 47.5990, lng: -122.3230, neighborhood: 'Other', vibes: ['food','historic'], recs: ['International District','Uwajimaya Asian market','Wing Luke Museum','Dim sum restaurants','Japantown history walk'] },
+      { name: 'Madison Street', lat: 47.6100, lng: -122.3100, neighborhood: 'Other', vibes: ['scenic','food'], recs: ['Madison Park beach','Cafe Flora vegetarian','Views of Lake Washington','Arboretum access','Neighborhood boutiques'] },
+      { name: 'Eastlake Avenue', lat: 47.6336, lng: -122.3267, neighborhood: 'Other', vibes: ['scenic','food'], recs: ['Houseboats (Sleepless in Seattle)','Pete\'s Egg Nest breakfast','Lake Union views','Seaplane takeoffs','REI flagship store nearby'] },
+      { name: 'Airport Way S (Georgetown)', lat: 47.5445, lng: -122.3226, neighborhood: 'Other', vibes: ['art','food','nightlife'], recs: ['Georgetown Art Attack gallery walk','Fonda La Catrina Mexican','Via Tribunali pizza','Jules Maes Saloon','Georgetown Trailer Park Mall'] },
+    ]
+  },
+  portland: {
+    name: 'Portland', lat: 45.5152, lng: -122.6784,
+    streets: [
+      { name: 'Hawthorne Boulevard', lat: 45.5118, lng: -122.6300, neighborhood: 'Other', vibes: ['shopping','food','art'], recs: ['Powell\'s Books on Hawthorne','Bread and Ink Cafe','Vintage clothing shops','Apizza Scholls','Hawthorne Bridge walk'] },
+      { name: 'Alberta Street', lat: 45.5589, lng: -122.6477, neighborhood: 'Other', vibes: ['art','food','shopping'], recs: ['Last Thursday art walk','Tin Shed Garden Cafe','Salt & Straw ice cream','Street murals everywhere','Pine State Biscuits'] },
+      { name: 'Mississippi Avenue', lat: 45.5528, lng: -122.6760, neighborhood: 'Other', vibes: ['food','shopping','music'], recs: ['Mississippi Studios music','Lovely\'s Fifty Fifty pizza','Paxton Gate curiosities','Ecliptic Brewing','The Meadow (salt & chocolate)'] },
+      { name: 'NW 23rd Avenue', lat: 45.5302, lng: -122.6988, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Nob Hill boutiques','Salt & Straw (original)','Cinema 21 art house films','Kells Irish pub','Blue Star Donuts'] },
+      { name: 'SE Division Street', lat: 45.5047, lng: -122.6370, neighborhood: 'Other', vibes: ['food'], recs: ['Pok Pok Thai (legendary)','Ava Gene\'s Italian','Salt & Straw','Roman Candle bakery','Restaurant row'] },
+      { name: 'Burnside Street', lat: 45.5225, lng: -122.6760, neighborhood: 'Other', vibes: ['nightlife','food','music','art'], recs: ['Powell\'s City of Books','Burnside Skatepark','Doug Fir Lounge','Voodoo Doughnut','East/West divide of Portland'] },
+      { name: 'N Williams Avenue', lat: 45.5500, lng: -122.6670, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Tasty n Alder brunch','Expatriate cocktail bar','The People\'s Pig BBQ','Craft breweries','Widmer Brothers Brewing'] },
+      { name: 'SE Belmont Street', lat: 45.5163, lng: -122.6350, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Horse Brass Pub','Pok Pok Noi','Belmont vintage shops','Screen Door brunch','Cozy neighborhood vibe'] },
+      { name: 'SW Broadway', lat: 45.5183, lng: -122.6817, neighborhood: 'Other', vibes: ['art','historic'], recs: ['Portland Art Museum','Arlene Schnitzer Concert Hall','Heathman Hotel (Powell\'s connection)','Downtown cultural corridor','Pioneer Courthouse Square nearby'] },
+      { name: 'NE Sandy Boulevard', lat: 45.5380, lng: -122.6220, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Hollywood District dining','Laurelhurst Theater & Pub','Bollywood Theater','Taco spots galore','Kennedy School McMenamins'] },
+      { name: 'SE Foster Road', lat: 45.4930, lng: -122.6140, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Foster-Powell neighborhood','Cartside food carts','Reel M Inn (fried chicken & movies)','Craft breweries','Up-and-coming dining scene'] },
+      { name: 'N Interstate Avenue', lat: 45.5600, lng: -122.6810, neighborhood: 'Other', vibes: ['food'], recs: ['Overlook neighborhood','Interurban bar','Por Que No tacos','MAX Yellow Line access','Adidas HQ nearby'] },
+      { name: 'NE Broadway', lat: 45.5370, lng: -122.6450, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Lloyd Center area','Hale Pele tiki bar','Broadway Books','Eem Thai BBQ','Local boutique shopping'] },
+      { name: 'SW Macadam Avenue', lat: 45.4950, lng: -122.6720, neighborhood: 'Other', vibes: ['scenic','food'], recs: ['Willamette River views','South Waterfront walk','OHSU aerial tram views','Oaks Amusement Park nearby','Sellwood Bridge walk'] },
+      { name: 'Stark Street', lat: 45.5192, lng: -122.6500, neighborhood: 'Other', vibes: ['food','nightlife','shopping'], recs: ['Robo Taco','Doug Fir Lounge area','Vintage shops','Stumptown Coffee','Late-night eats on SE Stark'] },
+    ]
+  },
+  denver: {
+    name: 'Denver', lat: 39.7392, lng: -104.9903,
+    streets: [
+      { name: 'Larimer Street', lat: 39.7537, lng: -104.9998, neighborhood: 'Other', vibes: ['food','nightlife','art','historic'], recs: ['Larimer Square historic block','Rioja restaurant','Corridor 44 champagne bar','String lights and patio dining','First Friday art walks'] },
+      { name: '16th Street Mall', lat: 39.7483, lng: -104.9964, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Free MallRide shuttle','Tattered Cover Book Store','Denver Pavilions shopping','Street performers','D&F Tower landmark'] },
+      { name: 'Tennyson Street', lat: 39.7729, lng: -105.0393, neighborhood: 'Other', vibes: ['food','art','shopping'], recs: ['Berkeley neighborhood gem','Hops & Pie','Local art galleries','Bookbar (books + wine)','Biju\'s Little Curry Shop'] },
+      { name: 'South Broadway', lat: 39.7100, lng: -104.9870, neighborhood: 'Other', vibes: ['nightlife','music','shopping','food'], recs: ['Antique Row shopping','Hi-Dive live music','Punch Bowl Social','Vintage clothing stores','Baker neighborhood dining'] },
+      { name: 'Colfax Avenue', lat: 39.7400, lng: -104.9700, neighborhood: 'Other', vibes: ['nightlife','food','historic','music'], recs: ['Longest continuous street in US','Bluebird Theater concerts','Pete\'s Kitchen 24hr diner','Ogden Theatre shows','Tattered Cover (Colfax)'] },
+      { name: 'Santa Fe Drive', lat: 39.7250, lng: -104.9996, neighborhood: 'Other', vibes: ['art','food'], recs: ['Art District on Santa Fe','First Friday gallery walks','El Noa Noa Mexican food','Museo de las Americas','Galleries and studios'] },
+      { name: 'Blake Street', lat: 39.7553, lng: -104.9937, neighborhood: 'Other', vibes: ['nightlife','food'], recs: ['Coors Field & Rockies games','Blake Street Tavern','RiNo access point','Craft brewery crawl','Rooftop bars'] },
+      { name: 'Brighton Boulevard (RiNo)', lat: 39.7650, lng: -104.9780, neighborhood: 'Other', vibes: ['art','food','nightlife'], recs: ['RiNo Art District murals','The Source Market Hall','Ratio Beerworks','Epic Brewing Company','Denver Central Market'] },
+      { name: 'Platte Street', lat: 39.7580, lng: -105.0070, neighborhood: 'Other', vibes: ['food','scenic'], recs: ['Confluence Park','REI flagship store','Linger restaurant (old mortuary!)','Little Man Ice Cream','South Platte River trail'] },
+      { name: 'Pearl Street', lat: 39.7090, lng: -104.9800, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Platt Park neighborhood','Sushi Den','Uno Mas taqueria','Local boutiques','Farmers market seasonal'] },
+      { name: 'Welton Street', lat: 39.7520, lng: -104.9850, neighborhood: 'Other', vibes: ['historic','music','food'], recs: ['Five Points jazz history','Welton Street Cafe','Blair-Caldwell Library','Historic Black business district','Jazz at Dazzle'] },
+      { name: '17th Avenue (Uptown)', lat: 39.7430, lng: -104.9700, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Restaurant Row','City Park access','Vine Street Pub','Steuben\'s comfort food','Denver Zoo nearby'] },
+      { name: 'Wynkoop Street', lat: 39.7540, lng: -105.0000, neighborhood: 'Other', vibes: ['nightlife','food'], recs: ['Wynkoop Brewing (CO\'s first brewpub)','Union Station dining hall','Terminal Bar','Great Divide Brewing','LoDo bar district'] },
+      { name: 'Federal Boulevard', lat: 39.7200, lng: -105.0250, neighborhood: 'Other', vibes: ['food'], recs: ['International food corridor','Pho 95 Vietnamese','Las Tortas Mexican','Ethiopian restaurants','Asian supermarkets'] },
+      { name: 'Downing Street', lat: 39.7380, lng: -104.9730, neighborhood: 'Other', vibes: ['food'], recs: ['City Park West dining','Rosenberg\'s Bagels','Leven Deli','Neighborhood coffee shops','Cheesman Park access'] },
+    ]
+  },
+  boston: {
+    name: 'Boston', lat: 42.3601, lng: -71.0589,
+    streets: [
+      { name: 'Newbury Street', lat: 42.3514, lng: -71.0778, neighborhood: 'Other', vibes: ['shopping','food','art'], recs: ['8 blocks of boutiques & galleries','Trident Booksellers & Cafe','Stephanie\'s on Newbury','Sidewalk dining in summer','Art galleries on upper blocks'] },
+      { name: 'Hanover Street', lat: 42.3637, lng: -71.0547, neighborhood: 'Other', vibes: ['food','historic'], recs: ['North End Italian restaurants','Mike\'s Pastry cannoli','Modern Pastry rivalry','Paul Revere\'s house nearby','Neptune Oyster'] },
+      { name: 'Boylston Street', lat: 42.3518, lng: -71.0650, neighborhood: 'Other', vibes: ['shopping','food','historic'], recs: ['Boston Marathon finish line','Boston Public Library','Copley Square','Eataly Boston','Prudential Center'] },
+      { name: 'Charles Street', lat: 42.3575, lng: -71.0707, neighborhood: 'Other', vibes: ['shopping','scenic','historic'], recs: ['Beacon Hill charm','Antique shops','Tatte Bakery','Walk to Boston Common','Gaslit streets at night'] },
+      { name: 'Commonwealth Avenue', lat: 42.3506, lng: -71.0897, neighborhood: 'Other', vibes: ['scenic','historic'], recs: ['Parisian-style boulevard','Mall walking path','Back Bay brownstones','BU campus stretch','Statues and memorials'] },
+      { name: 'Washington Street', lat: 42.3550, lng: -71.0607, neighborhood: 'Other', vibes: ['historic','food','shopping'], recs: ['Downtown Crossing shopping','Old South Meeting House','Brattle Book Shop','SoWa Art + Design District','Chinatown gate access'] },
+      { name: 'Tremont Street', lat: 42.3549, lng: -71.0635, neighborhood: 'Other', vibes: ['historic','food','nightlife'], recs: ['Boston Common along Tremont','Granary Burying Ground','Theatre District shows','SoWa market Sundays','Jacob Wirth German restaurant'] },
+      { name: 'Atlantic Avenue', lat: 42.3585, lng: -71.0510, neighborhood: 'Other', vibes: ['food','scenic'], recs: ['Boston Harbor waterfront','New England Aquarium','Row 34 seafood','Long Wharf boat tours','Greenway park walk'] },
+      { name: 'Mass Ave (Massachusetts Avenue)', lat: 42.3467, lng: -71.0858, neighborhood: 'Other', vibes: ['music','food','nightlife'], recs: ['Berklee College of Music area','Wally\'s Cafe jazz','Symphony Hall','Chicken & Rice Guys','South End dining'] },
+      { name: 'Harvard Avenue (Allston)', lat: 42.3520, lng: -71.1313, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Cheap international eats','Great Scott (RIP) area bars','Korean BBQ spots','Grasshopper vegan','College town vibes'] },
+      { name: 'Cambridge Street', lat: 42.3600, lng: -71.0630, neighborhood: 'Other', vibes: ['food','historic'], recs: ['West End neighborhood','Massachusetts General area','Scampo restaurant','Government Center','Holiday Inn rooftop bar'] },
+      { name: 'JFK Street (Cambridge)', lat: 42.3716, lng: -71.1209, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Harvard Square access','The Garage shops','Mr. Bartley\'s burgers','Harvard Book Store','Street performers'] },
+      { name: 'Brattle Street (Cambridge)', lat: 42.3742, lng: -71.1244, neighborhood: 'Other', vibes: ['historic','food'], recs: ['Brattle Theatre (1890)','Historic Tory Row mansions','Alden & Harlow','Longfellow House','Cardullo\'s gourmet'] },
+      { name: 'Beacon Street', lat: 42.3555, lng: -71.0708, neighborhood: 'Other', vibes: ['historic','scenic'], recs: ['Beacon Hill gas lamps','State House golden dome','Bull & Finch (Cheers bar)','Esplanade river walk','Acorn Street photo op'] },
+      { name: 'Salem Street', lat: 42.3650, lng: -71.0555, neighborhood: 'Other', vibes: ['food','historic'], recs: ['North End food shopping','Bova\'s Bakery (24hr!)','Salumeria Italiana','Copp\'s Hill Burying Ground','Old North Church nearby'] },
+    ]
+  },
+  philly: {
+    name: 'Philadelphia', lat: 39.9526, lng: -75.1652,
+    streets: [
+      { name: 'South Street', lat: 39.9400, lng: -75.1500, neighborhood: 'Other', vibes: ['food','shopping','nightlife','music','art'], recs: ['Jim\'s Steaks cheesesteaks','Philadelphia\'s Magic Gardens','Tattooed Mom bar','Vintage shops and boutiques','Live music venues'] },
+      { name: 'Broad Street', lat: 39.9526, lng: -75.1636, neighborhood: 'Other', vibes: ['historic','art'], recs: ['Avenue of the Arts','Kimmel Center performances','City Hall observation deck','Temple University area','Academy of Music'] },
+      { name: 'Market Street', lat: 39.9526, lng: -75.1590, neighborhood: 'Other', vibes: ['historic','shopping'], recs: ['Reading Terminal Market','Liberty Bell Center','Independence Hall','City Hall architecture','Franklin Institute'] },
+      { name: 'Chestnut Street', lat: 39.9505, lng: -75.1580, neighborhood: 'Other', vibes: ['shopping','historic','food'], recs: ['Jewelers\' Row','Walnut-Chestnut boutiques','Comcast Center','Curtis Center mosaics','National Constitution Center nearby'] },
+      { name: 'East Passyunk Avenue', lat: 39.9283, lng: -75.1592, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Pat\'s vs Geno\'s cheesesteaks','Laurel restaurant','Singing Fountain plaza','Italian Market nearby','Local boutiques'] },
+      { name: '9th Street (Italian Market)', lat: 39.9370, lng: -75.1581, neighborhood: 'Other', vibes: ['food','shopping','historic'], recs: ['America\'s oldest outdoor market','Di Bruno Bros cheese','Pat\'s King of Steaks','Fresh produce vendors','Fante\'s Kitchen Wares'] },
+      { name: 'Walnut Street', lat: 39.9492, lng: -75.1710, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Rittenhouse Square','High-end shopping','Parc bistro','Talula\'s Garden','Friday night dining scene'] },
+      { name: 'Elfreth\'s Alley', lat: 39.9528, lng: -75.1426, neighborhood: 'Other', vibes: ['historic','scenic'], recs: ['Oldest residential street in US (1702)','Tiny colonial houses','Elfreth\'s Alley Museum','Betsy Ross House nearby','Photo-perfect cobblestones'] },
+      { name: 'Spruce Street', lat: 39.9462, lng: -75.1700, neighborhood: 'Other', vibes: ['scenic','food'], recs: ['Spruce Street Harbor Park (summer)','Rittenhouse Square south side','Neighborhood brownstones','Local cafes','Schuylkill River Trail access'] },
+      { name: 'Frankford Avenue (Fishtown)', lat: 39.9712, lng: -75.1327, neighborhood: 'Other', vibes: ['food','nightlife','art'], recs: ['Fishtown\'s main drag','Suraya Lebanese restaurant','Frankford Hall beer garden','Pizza Brain (pizza museum!)','La Colombe coffee'] },
+      { name: 'Main Street (Manayunk)', lat: 40.0260, lng: -75.2240, neighborhood: 'Other', vibes: ['food','shopping','nightlife'], recs: ['Canal towpath walk/bike','Bourbon Blue restaurant','Boutique shopping','Craft brewery stops','Arts Festival (June)'] },
+      { name: 'N 3rd Street (Northern Liberties)', lat: 39.9630, lng: -75.1430, neighborhood: 'Other', vibes: ['food','nightlife','art'], recs: ['Standard Tap gastropub','Urban Village Brewing','Liberties Walk shops','The Piazza events','Honey\'s Sit \'N Eat brunch'] },
+      { name: 'Sansom Street', lat: 39.9500, lng: -75.1630, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Sampan Asian fusion','Monk\'s Cafe Belgian beer','Alma de Cuba','Jewelers\' Row section','Hidden cocktail bars'] },
+      { name: 'Race Street', lat: 39.9556, lng: -75.1510, neighborhood: 'Other', vibes: ['food','scenic'], recs: ['Race Street Pier park','Chinatown restaurants','Reading Terminal access','Pho 75','Cherry blossom views (spring)'] },
+      { name: 'Pine Street', lat: 39.9440, lng: -75.1650, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Antique Row (9th-12th)','Pine Street corridor cafes','Gayborhood area','Fabric Row nearby','Beautiful brownstone blocks'] },
+    ]
+  },
+  dc: {
+    name: 'Washington DC', lat: 38.9072, lng: -77.0369,
+    streets: [
+      { name: 'Pennsylvania Avenue', lat: 38.8951, lng: -77.0364, neighborhood: 'Other', vibes: ['historic','scenic'], recs: ['The White House','National Archives','Newseum area','Freedom Plaza','Inaugural parade route'] },
+      { name: 'M Street (Georgetown)', lat: 38.9055, lng: -77.0621, neighborhood: 'Other', vibes: ['shopping','food','nightlife'], recs: ['Georgetown waterfront','Martin\'s Tavern (JFK proposed here)','Cady\'s Alley design shops','Georgetown Cupcake','C&O Canal towpath'] },
+      { name: 'U Street', lat: 38.9170, lng: -77.0290, neighborhood: 'Other', vibes: ['music','nightlife','food','historic'], recs: ['Ben\'s Chili Bowl','9:30 Club concerts','Black Broadway history','Busboys and Poets','Duke Ellington mural'] },
+      { name: '14th Street NW', lat: 38.9120, lng: -77.0320, neighborhood: 'Other', vibes: ['food','nightlife','shopping'], recs: ['Le Diplomate French bistro','Barcelona wine bar','Studio Theatre','Boutique shopping','Brunch corridor'] },
+      { name: 'H Street NE', lat: 38.9000, lng: -76.9900, neighborhood: 'Other', vibes: ['food','nightlife','music','art'], recs: ['Atlas Performing Arts','Queen Vic British pub','Toki Underground ramen','Rock & Roll Hotel','Dangerously Delicious Pies'] },
+      { name: 'Wisconsin Avenue (Georgetown)', lat: 38.9100, lng: -77.0640, neighborhood: 'Other', vibes: ['shopping','food'], recs: ['Georgetown shops','Clyde\'s of Georgetown','Book Hill galleries','Dumbarton Oaks gardens','National Cathedral (upper stretch)'] },
+      { name: 'Constitution Avenue', lat: 38.8921, lng: -77.0250, neighborhood: 'Other', vibes: ['historic','scenic','art'], recs: ['National Mall museums','Smithsonian museums (free!)','National Gallery of Art','Washington Monument views','Capitol building approach'] },
+      { name: '18th Street NW (Adams Morgan)', lat: 38.9220, lng: -77.0425, neighborhood: 'Other', vibes: ['food','nightlife'], recs: ['Diner open 24 hours','Amsterdam Falafelshop','Madam\'s Organ blues bar','International dining','Vintage shops'] },
+      { name: 'King Street (Alexandria)', lat: 38.8049, lng: -77.0470, neighborhood: 'Other', vibes: ['shopping','food','historic','scenic'], recs: ['Old Town Alexandria charm','Free King Street Trolley','Waterfront park','Gadsby\'s Tavern Museum','Independent boutiques & restaurants'] },
+      { name: '7th Street NW', lat: 38.8985, lng: -77.0220, neighborhood: 'Other', vibes: ['art','food'], recs: ['Chinatown/Penn Quarter dining','National Portrait Gallery','Capital One Arena events','Jaleo by José Andrés','Gallery Place nightlife'] },
+      { name: 'Eastern Market area (7th St SE)', lat: 38.8845, lng: -76.9960, neighborhood: 'Other', vibes: ['food','shopping','art'], recs: ['Eastern Market (weekends!)','Flea market treasures','Capitol Hill dining','Montmartre French bistro','Barracks Row restaurants'] },
+      { name: 'Connecticut Avenue', lat: 38.9130, lng: -77.0450, neighborhood: 'Other', vibes: ['food','shopping'], recs: ['Dupont Circle','Kramerbooks & Afterwords cafe','National Zoo (upper stretch)','Embassy Row mansions','Sunday farmers market'] },
+      { name: 'Maine Avenue (The Wharf)', lat: 38.8783, lng: -77.0234, neighborhood: 'Other', vibes: ['food','scenic','nightlife'], recs: ['The Wharf waterfront','Fish Market (oldest in US)','District Winery','Anthem concert venue','Water taxi rides'] },
+      { name: 'K Street', lat: 38.9025, lng: -77.0380, neighborhood: 'Other', vibes: ['food'], recs: ['Power lunch scene','Founding Farmers','Lobby bar scene','Franklin Square park','Political people watching'] },
+      { name: 'C Street / Independence Ave SW', lat: 38.8870, lng: -77.0200, neighborhood: 'Other', vibes: ['historic','scenic'], recs: ['Capitol Hill government buildings','Botanic Garden (free)','Library of Congress','Supreme Court','Capitol reflecting pool'] },
+    ]
+  },
+};
+
+// ============================================================
+// STATE
+// ============================================================
+let currentCity = 'nyc';
+let activeVibe = null;
+let myRanking = []; // [{name, city, lat, lng, vibes, recs, custom}]
+let map, markers = [];
+let battleBracket = [];
+let battleRound = [];
+let battleWinners = [];
+let battleIndex = 0;
+
+// ============================================================
+// INIT
+// ============================================================
+function init() {
+  // Load from URL if shared
+  loadFromURL();
+
+  // Render city selector
+  const sel = document.getElementById('city-selector');
+  sel.innerHTML = Object.entries(CITIES).map(([k, c]) =>
+    `<button onclick="selectCity('${k}')" id="city-${k}" class="px-3 py-1.5 rounded-full text-sm font-medium transition-all ${k === currentCity ? 'bg-violet-600 text-white' : 'glass text-gray-400 hover:text-white'}">${c.name}</button>`
+  ).join('');
+
+  // Render vibe filters
+  const vf = document.getElementById('vibe-filters');
+  vf.innerHTML = Object.entries(VIBES).map(([k, v]) =>
+    `<button onclick="toggleVibe('${k}')" id="vibe-${k}" class="vibe-tag px-3 py-1 rounded-full text-xs font-medium glass text-gray-400 hover:text-white" style="border: 1px solid ${v.color}30">${v.emoji} ${v.label}</button>`
+  ).join('');
+
+  // Init map
+  map = L.map('map').setView([CITIES[currentCity].lat, CITIES[currentCity].lng], 13);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '© OpenStreetMap contributors © CARTO',
+    maxZoom: 19
+  }).addTo(map);
+
+  // Map click to add custom street
+  map.on('click', function(e) {
+    const name = prompt('Name this street:');
+    if (name && name.trim()) {
+      addStreetToCity(name.trim(), e.latlng.lat, e.latlng.lng, true);
+    }
+  });
+
+  renderStreets();
+  updateExplorerScore();
+}
+
+// ============================================================
+// CITY & VIBE
+// ============================================================
+function selectCity(key) {
+  currentCity = key;
+  document.querySelectorAll('#city-selector button').forEach(b => {
+    b.className = b.id === `city-${key}`
+      ? 'px-3 py-1.5 rounded-full text-sm font-medium transition-all bg-violet-600 text-white'
+      : 'px-3 py-1.5 rounded-full text-sm font-medium transition-all glass text-gray-400 hover:text-white';
+  });
+  const c = CITIES[key];
+  map.flyTo([c.lat, c.lng], 13, { duration: 1.5 });
+  renderStreets();
+}
+
+function toggleVibe(key) {
+  activeVibe = activeVibe === key ? null : key;
+  document.querySelectorAll('#vibe-filters button').forEach(b => {
+    const k = b.id.replace('vibe-', '');
+    const v = VIBES[k];
+    if (k === activeVibe) {
+      b.style.background = v.color + '30';
+      b.style.borderColor = v.color;
+      b.style.color = v.color;
+    } else {
+      b.style.background = '';
+      b.style.borderColor = v.color + '30';
+      b.style.color = '';
+    }
+  });
+  renderStreets();
+}
+
+function clearVibeFilter() { activeVibe = null; toggleVibe('__none__'); renderStreets(); }
+
+// ============================================================
+// STREETS
+// ============================================================
+function renderStreets() {
+  const city = CITIES[currentCity];
+  let streets = city.streets;
+  if (activeVibe) streets = streets.filter(s => s.vibes && s.vibes.includes(activeVibe));
+
+  // Clear markers
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+
+  const grid = document.getElementById('streets-grid');
+  grid.innerHTML = streets.map((s, i) => {
+    const isRanked = myRanking.some(r => r.name === s.name && r.city === currentCity);
+    const vibeHTML = (s.vibes || []).map(v => `<span class="text-xs" style="color:${VIBES[v]?.color || '#888'}">${VIBES[v]?.emoji || ''}</span>`).join(' ');
+    const neighborhoodColors = NEIGHBORHOODS[currentCity] || {};
+    const nColor = neighborhoodColors[s.neighborhood] || '#6b7280';
+
+    // Add marker
+    const marker = L.circleMarker([s.lat, s.lng], {
+      radius: 7, fillColor: nColor, color: '#fff', weight: 1, opacity: 0.8, fillOpacity: 0.8
+    }).addTo(map);
+    marker.bindPopup(`<b>${s.name}</b><br><span style="color:${nColor}">${s.neighborhood || city.name}</span><br><button onclick="addToRanking('${s.name.replace(/'/g, "\\'")}','${currentCity}')" style="margin-top:6px;padding:4px 12px;background:#7c3aed;border:none;color:white;border-radius:6px;cursor:pointer;">+ Add to Top 10</button>`);
+    markers.push(marker);
+
+    return `<div class="street-card glass rounded-xl p-4 fade-in" style="animation-delay:${i * 50}ms" draggable="true" ondragstart="dragStreet(event,'${s.name.replace(/'/g, "\\'")}','${currentCity}')">
+      <div class="flex items-start justify-between mb-2">
+        <div>
+          <h3 class="font-semibold text-white">${s.name}</h3>
+          <span class="text-xs font-medium" style="color:${nColor}">${s.neighborhood || ''}</span>
+        </div>
+        <button onclick="addToRanking('${s.name.replace(/'/g, "\\'")}','${currentCity}')" class="shrink-0 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${isRanked ? 'bg-green-600/20 text-green-400' : 'bg-violet-600/20 text-violet-400 hover:bg-violet-600/40'}">
+          ${isRanked ? '✓' : '+'}
+        </button>
+      </div>
+      <div class="flex gap-1 flex-wrap">${vibeHTML}</div>
+      ${s.custom ? '<span class="text-xs text-gray-500 mt-1 inline-block">📍 Custom</span>' : ''}
+    </div>`;
+  }).join('');
+}
+
+function addCustomStreet() {
+  const input = document.getElementById('custom-street-input');
+  const name = input.value.trim();
+  if (!name) return;
+  const city = CITIES[currentCity];
+  // Place near city center with slight offset
+  const lat = city.lat + (Math.random() - 0.5) * 0.01;
+  const lng = city.lng + (Math.random() - 0.5) * 0.01;
+  addStreetToCity(name, lat, lng, true);
+  input.value = '';
+}
+
+function addStreetToCity(name, lat, lng, custom = false) {
+  const city = CITIES[currentCity];
+  // Check for dupes
+  if (city.streets.some(s => s.name.toLowerCase() === name.toLowerCase())) {
+    return;
+  }
+  city.streets.push({
+    name, lat, lng, neighborhood: 'Custom', vibes: [],
+    recs: ['Explore this street and discover hidden gems!', 'Check local reviews for the best spots.', 'Ask a local for their favorite place here.'],
+    custom: true
+  });
+  renderStreets();
+}
+
+// ============================================================
+// RANKING
+// ============================================================
+function addToRanking(streetName, cityKey) {
+  const city = CITIES[cityKey];
+  const street = city.streets.find(s => s.name === streetName);
+  if (!street) return;
+
+  const exists = myRanking.findIndex(r => r.name === streetName && r.city === cityKey);
+  if (exists >= 0) {
+    myRanking.splice(exists, 1);
+  } else {
+    if (myRanking.length >= 10) {
+      // shake effect
+      const tab = document.getElementById('tab-rank');
+      tab.classList.add('animate-pulse');
+      setTimeout(() => tab.classList.remove('animate-pulse'), 1000);
+      return;
+    }
+    myRanking.push({ ...street, city: cityKey, cityName: city.name });
+  }
+  renderStreets();
+  renderRanking();
+  updateExplorerScore();
+}
+
+function dragStreet(e, streetName, cityKey) {
+  e.dataTransfer.setData('text/plain', JSON.stringify({ name: streetName, city: cityKey }));
+}
+
+function renderRanking() {
+  const list = document.getElementById('rank-list');
+  const empty = document.getElementById('rank-empty');
+  const recs = document.getElementById('recommendations');
+
+  if (myRanking.length === 0) {
+    list.innerHTML = '';
+    empty.classList.remove('hidden');
+    recs.classList.add('hidden');
+    return;
+  }
+
+  empty.classList.add('hidden');
+  recs.classList.remove('hidden');
+
+  list.innerHTML = myRanking.map((s, i) => {
+    const vibeHTML = (s.vibes || []).map(v => `<span style="color:${VIBES[v]?.color || '#888'}">${VIBES[v]?.emoji || ''}</span>`).join(' ');
+    return `<div class="glass rounded-xl p-4 flex items-center gap-4 fade-in group" draggable="true"
+      ondragstart="dragRank(event,${i})" ondragover="event.preventDefault()" ondrop="dropRank(event,${i})"
+      style="animation-delay:${i * 50}ms">
+      <span class="rank-number text-2xl w-8 text-center bg-gradient-to-b from-violet-400 to-pink-400 bg-clip-text text-transparent">${i + 1}</span>
+      <div class="flex-1 min-w-0">
+        <h3 class="font-semibold text-white truncate">${s.name}</h3>
+        <div class="flex items-center gap-2 text-xs text-gray-400">
+          <span>${s.cityName}</span>
+          <span>${vibeHTML}</span>
+        </div>
+      </div>
+      <div class="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        ${i > 0 ? `<button onclick="moveRank(${i},-1)" class="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-sm">↑</button>` : ''}
+        ${i < myRanking.length - 1 ? `<button onclick="moveRank(${i},1)" class="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-sm">↓</button>` : ''}
+        <button onclick="removeRank(${i})" class="w-7 h-7 rounded-full bg-red-600/10 hover:bg-red-600/20 text-red-400 flex items-center justify-center text-sm">×</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Recommendations
+  const recsList = document.getElementById('recs-list');
+  recsList.innerHTML = myRanking.map((s, i) => {
+    const recsHTML = (s.recs || []).map(r => `<li class="flex items-start gap-2"><span class="text-violet-400 mt-0.5">•</span><span>${r}</span></li>`).join('');
+    return `<div class="glass rounded-xl p-4 fade-in" style="animation-delay:${i * 50}ms">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="rank-number text-lg bg-gradient-to-r from-violet-400 to-pink-400 bg-clip-text text-transparent">#${i + 1}</span>
+        <h4 class="font-semibold text-white">${s.name}</h4>
+        <span class="text-xs text-gray-500">${s.cityName}</span>
+      </div>
+      <ul class="space-y-1.5 text-sm text-gray-300">${recsHTML}</ul>
+    </div>`;
+  }).join('');
+}
+
+let dragRankFrom = null;
+function dragRank(e, i) { dragRankFrom = i; e.dataTransfer.effectAllowed = 'move'; }
+function dropRank(e, i) {
+  e.preventDefault();
+  if (dragRankFrom === null || dragRankFrom === i) return;
+  const item = myRanking.splice(dragRankFrom, 1)[0];
+  myRanking.splice(i, 0, item);
+  dragRankFrom = null;
+  renderRanking();
+}
+
+function moveRank(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= myRanking.length) return;
+  [myRanking[i], myRanking[j]] = [myRanking[j], myRanking[i]];
+  renderRanking();
+}
+
+function removeRank(i) {
+  myRanking.splice(i, 1);
+  renderRanking();
+  renderStreets();
+  updateExplorerScore();
+}
+
+// ============================================================
+// TABS
+// ============================================================
+function switchTab(tab) {
+  ['explore', 'rank', 'battle'].forEach(t => {
+    document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+    const btn = document.getElementById(`tab-${t}`);
+    btn.classList.toggle('active', t === tab);
+    if (t === tab) { btn.classList.remove('text-gray-400'); }
+    else { btn.classList.add('text-gray-400'); }
+  });
+  if (tab === 'rank') renderRanking();
+  if (tab === 'battle') {
+    if (myRanking.length >= 4) startBattle();
+    else {
+      document.getElementById('battle-arena').innerHTML = '';
+      document.getElementById('battle-empty').classList.remove('hidden');
+      document.getElementById('battle-result').classList.add('hidden');
+    }
+  }
+  if (tab === 'explore') setTimeout(() => map.invalidateSize(), 100);
+}
+
+// ============================================================
+// EXPLORER SCORE & BADGES
+// ============================================================
+const BADGE_DEFS = [
+  { id: 'first', name: '🌟 First Pick', desc: 'Added your first street', check: () => myRanking.length >= 1 },
+  { id: 'full', name: '🏆 Full Roster', desc: 'Ranked all 10 streets', check: () => myRanking.length >= 10 },
+  { id: 'coast2coast', name: '🌊 Coast to Coast', desc: 'Streets from both coasts', check: () => {
+    const east = ['nyc','boston','philly','dc','miami'].some(c => myRanking.some(r => r.city === c));
+    const west = ['la','sf','seattle','portland'].some(c => myRanking.some(r => r.city === c));
+    return east && west;
+  }},
+  { id: 'southern', name: '🤠 Southern Soul', desc: '3+ streets from southern cities', check: () => {
+    const south = ['austin','nashville','nola','miami'].filter(c => myRanking.some(r => r.city === c));
+    return south.length >= 3;
+  }},
+  { id: 'explorer', name: '🧭 Urban Explorer', desc: 'Streets from 5+ different cities', check: () => {
+    const cities = new Set(myRanking.map(r => r.city));
+    return cities.size >= 5;
+  }},
+  { id: 'custom', name: '📍 Trailblazer', desc: 'Added a custom street', check: () => myRanking.some(r => r.custom) },
+  { id: 'foodie', name: '🍕 Street Foodie', desc: '5+ streets with food vibes', check: () => myRanking.filter(r => r.vibes && r.vibes.includes('food')).length >= 5 },
+  { id: 'nightowl', name: '🌙 Night Owl', desc: '3+ nightlife streets', check: () => myRanking.filter(r => r.vibes && r.vibes.includes('nightlife')).length >= 3 },
+];
+
+function updateExplorerScore() {
+  const cities = new Set(myRanking.map(r => r.city));
+  document.getElementById('explorer-score').textContent = cities.size;
+
+  const badgesEl = document.getElementById('badges');
+  const earned = BADGE_DEFS.filter(b => b.check());
+  badgesEl.innerHTML = earned.map(b =>
+    `<span class="badge px-2 py-1 rounded-full text-xs glass" title="${b.desc}">${b.name}</span>`
+  ).join('');
+}
+
+// ============================================================
+// BATTLE MODE
+// ============================================================
+function startBattle() {
+  document.getElementById('battle-empty').classList.add('hidden');
+  document.getElementById('battle-result').classList.add('hidden');
+  document.getElementById('battle-arena').classList.remove('hidden');
+
+  // Shuffle ranking for bracket
+  battleBracket = [...myRanking].sort(() => Math.random() - 0.5);
+  // Pad to even
+  if (battleBracket.length % 2 !== 0) battleBracket.push(battleBracket[0]);
+  battleRound = [...battleBracket];
+  battleWinners = [];
+  battleIndex = 0;
+  showBattleMatchup();
+}
+
+function showBattleMatchup() {
+  if (battleIndex >= battleRound.length) {
+    if (battleWinners.length === 1) {
+      // We have a champion
+      showBattleWinner(battleWinners[0]);
+      return;
+    }
+    // Next round
+    battleRound = [...battleWinners];
+    if (battleRound.length % 2 !== 0) battleRound.push(battleRound[0]);
+    battleWinners = [];
+    battleIndex = 0;
+  }
+
+  const a = battleRound[battleIndex];
+  const b = battleRound[battleIndex + 1];
+  const remaining = Math.ceil((battleRound.length - battleIndex) / 2);
+  const roundName = battleRound.length <= 2 ? '🏆 Finals' : battleRound.length <= 4 ? '⚔️ Semifinals' : '🥊 Round';
+
+  document.getElementById('battle-progress').textContent = `${roundName} — ${remaining} matchup${remaining > 1 ? 's' : ''} left`;
+
+  const arena = document.getElementById('battle-arena');
+  arena.innerHTML = `
+    <div onclick="battlePick(0)" class="battle-card glass rounded-2xl p-6 flex-1 text-center hover:border-violet-500 border border-transparent">
+      <div class="text-4xl mb-3">${getStreetEmoji(a)}</div>
+      <h3 class="text-xl font-bold text-white mb-1">${a.name}</h3>
+      <p class="text-sm text-gray-400">${a.cityName}</p>
+      <div class="mt-3 flex gap-1 justify-center flex-wrap">${(a.vibes || []).map(v => `<span class="text-sm">${VIBES[v]?.emoji || ''}</span>`).join('')}</div>
+    </div>
+    <div class="flex items-center justify-center text-2xl font-bold text-gray-600">VS</div>
+    <div onclick="battlePick(1)" class="battle-card glass rounded-2xl p-6 flex-1 text-center hover:border-violet-500 border border-transparent">
+      <div class="text-4xl mb-3">${getStreetEmoji(b)}</div>
+      <h3 class="text-xl font-bold text-white mb-1">${b.name}</h3>
+      <p class="text-sm text-gray-400">${b.cityName}</p>
+      <div class="mt-3 flex gap-1 justify-center flex-wrap">${(b.vibes || []).map(v => `<span class="text-sm">${VIBES[v]?.emoji || ''}</span>`).join('')}</div>
+    </div>`;
+}
+
+function battlePick(pick) {
+  const cards = document.querySelectorAll('.battle-card');
+  cards[pick].classList.add('winner');
+  const winner = battleRound[battleIndex + pick];
+  battleWinners.push(winner);
+  battleIndex += 2;
+  setTimeout(showBattleMatchup, 600);
+}
+
+function showBattleWinner(street) {
+  document.getElementById('battle-arena').classList.add('hidden');
+  document.getElementById('battle-result').classList.remove('hidden');
+  document.getElementById('battle-winner').innerHTML = `
+    <div class="text-5xl mb-3">${getStreetEmoji(street)}</div>
+    <h3 class="text-2xl font-bold text-white">${street.name}</h3>
+    <p class="text-gray-400">${street.cityName}</p>
+    <div class="mt-2 flex gap-1 justify-center">${(street.vibes || []).map(v => `<span>${VIBES[v]?.emoji || ''}</span>`).join(' ')}</div>`;
+  document.getElementById('battle-progress').textContent = '👑 Champion crowned!';
+}
+
+function getStreetEmoji(street) {
+  if (!street.vibes || street.vibes.length === 0) return '🏙️';
+  return VIBES[street.vibes[0]]?.emoji || '🏙️';
+}
+
+// ============================================================
+// SHARE: GRAPHIC
+// ============================================================
+function generateGraphic() {
+  if (myRanking.length === 0) return;
+  const shareList = document.getElementById('share-list');
+  shareList.innerHTML = myRanking.map((s, i) =>
+    `<div style="display:flex;align-items:center;gap:12px;padding:8px 0;${i < myRanking.length - 1 ? 'border-bottom:1px solid rgba(255,255,255,0.06);' : ''}">
+      <span style="font-size:20px;font-weight:700;width:30px;text-align:center;background:linear-gradient(to bottom,#a78bfa,#f472b6);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">${i + 1}</span>
+      <div>
+        <div style="font-weight:600;color:white;font-size:16px;">${s.name}</div>
+        <div style="color:#9ca3af;font-size:12px;">${s.cityName}</div>
+      </div>
+    </div>`
+  ).join('');
+
+  // Badges
+  const shareBadges = document.getElementById('share-badges');
+  const earned = BADGE_DEFS.filter(b => b.check());
+  shareBadges.innerHTML = earned.slice(0, 4).map(b =>
+    `<span style="font-size:14px;" title="${b.desc}">${b.name.split(' ')[0]}</span>`
+  ).join('');
+
+  const el = document.getElementById('share-graphic');
+  el.style.left = '0';
+  el.style.position = 'fixed';
+  el.style.top = '0';
+  el.style.zIndex = '9999';
+  el.style.opacity = '0';
+
+  setTimeout(() => {
+    html2canvas(el, { backgroundColor: null, scale: 2, useCORS: true }).then(canvas => {
+      el.style.left = '-9999px';
+      el.style.position = 'absolute';
+      el.style.opacity = '';
+      el.style.zIndex = '';
+      const link = document.createElement('a');
+      link.download = 'my-top-streets.png';
+      link.href = canvas.toDataURL();
+      link.click();
+    });
+  }, 100);
+}
+
+// ============================================================
+// SHARE: URL
+// ============================================================
+function shareAsLink() {
+  if (myRanking.length === 0) return;
+  const data = myRanking.map(s => `${s.city}:${encodeURIComponent(s.name)}`).join(',');
+  const url = window.location.origin + window.location.pathname + '?r=' + btoa(data);
+  navigator.clipboard.writeText(url).then(() => {
+    const toast = document.getElementById('toast');
+    toast.style.opacity = '1';
+    setTimeout(() => toast.style.opacity = '0', 2000);
+  }).catch(() => {
+    prompt('Copy this link:', url);
+  });
+}
+
+function loadFromURL() {
+  const params = new URLSearchParams(window.location.search);
+  const r = params.get('r');
+  if (!r) return;
+  try {
+    const data = atob(r);
+    const entries = data.split(',');
+    entries.forEach(entry => {
+      const [cityKey, name] = entry.split(':');
+      const decoded = decodeURIComponent(name);
+      if (CITIES[cityKey]) {
+        const street = CITIES[cityKey].streets.find(s => s.name === decoded);
+        if (street && myRanking.length < 10) {
+          myRanking.push({ ...street, city: cityKey, cityName: CITIES[cityKey].name });
+        }
+      }
+    });
+    if (myRanking.length > 0) {
+      setTimeout(() => switchTab('rank'), 100);
+    }
+  } catch (e) { console.error('Failed to load shared ranking', e); }
+}
+
+// ============================================================
+// BOOT
+// ============================================================
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
